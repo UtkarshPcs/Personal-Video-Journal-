@@ -7,14 +7,23 @@
     <string name="clear_cache_cd">Clear cached recordings</string>
     <string name="switch_camera_cd">Switch between front and rear camera</string>
     <string name="record_cd">Start or stop recording</string>
+    <string name="torch_cd">Toggle flashlight or screen flash</string>
+    <string name="mic_cd">Toggle microphone audio</string>
+    <string name="filters_cd">Toggle color grading filters</string>
+    <string name="quality_cd">Select video resolution</string>
     <string name="initial_timer">00:00</string>
     <string name="finalizing_label">Saving…</string>
+    <string name="zoom_format">%1$.1f×</string>
 
     <string name="edit_day_title">Set Day Number</string>
     <string name="edit_day_hint">Day number (1 or higher)</string>
     <string name="edit_day_invalid">Enter a valid day number (1 or higher)</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
+
+    <string name="quality_dialog_title_front">Front Camera Resolution</string>
+    <string name="quality_dialog_title_back">Rear Camera Resolution</string>
+    <string name="quality_max_label">Max Available (%1$s)</string>
 
     <string name="clear_cache_title">Clear Cached Videos?</string>
     <string name="clear_cache_message">This deletes %1$.1f MB (%2$d file(s)) from DayLog\'s private cache. Only do this after Google Drive finishes uploading.</string>
@@ -32,5 +41,9 @@
     <string name="recording_saved_toast">Saved %1$s — scheduled cleanup in 2h</string>
     <string name="recording_error_toast">Recording failed: %1$s</string>
     <string name="camera_error_toast">Camera unavailable: %1$s</string>
-    <string name="quality_badge">720p</string>
+    <string name="filters_unavailable_toast">Filters unavailable at this resolution on this device</string>
+    <string name="screen_flash_on_toast">Front screen flash on</string>
+    <string name="mic_muted_toast">Microphone muted</string>
+    <string name="mic_unmuted_toast">Microphone on</string>
+    <string name="quality_badge">MAX</string>
 </resources>

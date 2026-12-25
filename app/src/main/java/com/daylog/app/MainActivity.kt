@@ -3,18 +3,28 @@ package com.daylog.app
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,10 +43,25 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
     private lateinit var binding: ActivityMainBinding
     private lateinit var dayPrefs: DayTrackerPrefs
     private lateinit var cameraManager: CameraManager
+    private lateinit var scaleGestureDetector: ScaleGestureDetector
+    private lateinit var tapGestureDetector: GestureDetector
 
+    private val uiHandler = Handler(Looper.getMainLooper())
     private var pulseAnimator: ObjectAnimator? = null
     private var requestedPermissionsOnce = false
     private var cameraStarted = false
+    private var isFilterStripVisible = false
+    private var defaultScreenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+
+    private val hideZoomBadgeRunnable = Runnable {
+        binding.zoomBadgeText.animate()
+            .alpha(0f)
+            .setDuration(250L)
+            .withEndAction { binding.zoomBadgeText.visibility = View.GONE }
+            .start()
+    }
+
+    private val filterChipViews = mutableMapOf<VideoFilter, LinearLayout>()
 
     private val requiredPermissions = arrayOf(
         Manifest.permission.CAMERA,
@@ -61,17 +86,23 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        defaultScreenBrightness = window.attributes.screenBrightness
         dayPrefs = DayTrackerPrefs(this)
         cameraManager = CameraManager(
             context = this,
             lifecycleOwner = this,
             previewView = binding.previewView,
+            dayPrefs = dayPrefs,
             listener = this
         )
 
         applyWindowInsets()
+        setupFilterStrip()
+        setupCameraGestures()
         setupClickListeners()
         refreshDayAndCacheUi()
+        refreshMicUi()
+        refreshFilterIndicator()
 
         if (hasAllPermissions()) {
             showPermissionOverlay(visible = false)
@@ -91,7 +122,13 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         }
     }
 
+    override fun onPause() {
+        cameraManager.disableAllFlash()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        uiHandler.removeCallbacks(hideZoomBadgeRunnable)
         stopPulseAnimation()
         cameraManager.release()
         super.onDestroy()
@@ -117,6 +154,125 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupCameraGestures() {
+        scaleGestureDetector = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    cameraManager.setZoomByScaleFactor(detector.scaleFactor)
+                    return true
+                }
+            }
+        )
+
+        tapGestureDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    cameraManager.focusAt(e.x, e.y)
+                    showFocusRing(e.x, e.y)
+                    return true
+                }
+            }
+        )
+
+        binding.previewView.setOnTouchListener { _, event ->
+            scaleGestureDetector.onTouchEvent(event)
+            if (!scaleGestureDetector.isInProgress) {
+                tapGestureDetector.onTouchEvent(event)
+            }
+            true
+        }
+    }
+
+    private fun setupFilterStrip() {
+        val container = binding.filterStripContainer
+        container.removeAllViews()
+        filterChipViews.clear()
+
+        val density = resources.displayMetrics.density
+        val activeFilter = dayPrefs.getActiveFilter()
+
+        VideoFilter.entries.forEach { filter ->
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                val horizPad = (12 * density).toInt()
+                val vertPad = (8 * density).toInt()
+                setPadding(horizPad, vertPad, horizPad, vertPad)
+
+                val params = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (36 * density).toInt()
+                ).apply {
+                    marginEnd = (8 * density).toInt()
+                }
+                layoutParams = params
+
+                val swatchSize = (10 * density).toInt()
+                val swatchView = View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply {
+                        marginEnd = (6 * density).toInt()
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor(filter.swatchColorHex))
+                    }
+                }
+
+                val labelView = TextView(this@MainActivity).apply {
+                    text = filter.displayName
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.white))
+                }
+
+                addView(swatchView)
+                addView(labelView)
+
+                setOnClickListener {
+                    if (!cameraManager.filtersAvailable) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            R.string.filters_unavailable_toast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@setOnClickListener
+                    }
+                    cameraManager.setFilter(filter)
+                    updateFilterChipSelection(filter)
+                    refreshFilterIndicator()
+                }
+            }
+            filterChipViews[filter] = chip
+            container.addView(chip)
+        }
+
+        updateFilterChipSelection(activeFilter)
+    }
+
+    private fun updateFilterChipSelection(selected: VideoFilter) {
+        filterChipViews.forEach { (filter, chip) ->
+            val isSelected = filter == selected
+            chip.setBackgroundResource(
+                if (isSelected) R.drawable.bg_filter_chip_selected else R.drawable.bg_filter_chip
+            )
+            chip.alpha = if (isSelected) 1f else 0.85f
+        }
+    }
+
+    private fun refreshFilterIndicator() {
+        val activeFilter = dayPrefs.getActiveFilter()
+        binding.activeFilterDot.visibility =
+            if (activeFilter != VideoFilter.ORIGINAL && cameraManager.filtersAvailable) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+    }
+
     private fun setupClickListeners() {
         binding.recordButton.setOnClickListener {
             if (cameraManager.isRecording) {
@@ -132,6 +288,40 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
 
         binding.switchCameraButton.setOnClickListener {
             cameraManager.switchCamera()
+        }
+
+        binding.torchButton.setOnClickListener {
+            cameraManager.toggleTorch()
+        }
+
+        binding.micButton.setOnClickListener {
+            val enabled = cameraManager.toggleAudio()
+            refreshMicUi()
+            Toast.makeText(
+                this,
+                if (enabled) R.string.mic_unmuted_toast else R.string.mic_muted_toast,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        binding.qualityBadge.setOnClickListener {
+            if (!cameraManager.isBusy) {
+                showQualityPickerDialog()
+            }
+        }
+
+        binding.filtersButton.setOnClickListener {
+            if (!cameraManager.filtersAvailable) {
+                Toast.makeText(this, R.string.filters_unavailable_toast, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            isFilterStripVisible = !isFilterStripVisible
+            binding.filterStripScroll.visibility =
+                if (isFilterStripVisible) View.VISIBLE else View.GONE
+            binding.filtersButton.setBackgroundResource(
+                if (isFilterStripVisible) R.drawable.bg_filter_chip_selected
+                else R.drawable.bg_circle_button
+            )
         }
 
         binding.editDayButton.setOnClickListener {
@@ -157,6 +347,71 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
                 requestRequiredPermissions()
             }
         }
+    }
+
+    private fun refreshMicUi() {
+        val enabled = cameraManager.isAudioEnabled
+        binding.micButton.setImageResource(
+            if (enabled) R.drawable.ic_mic_on else R.drawable.ic_mic_off
+        )
+    }
+
+    private fun showQualityPickerDialog() {
+        val supported = cameraManager.supportedQualities
+        if (supported.isEmpty()) return
+
+        val topOption = supported.first()
+        val labels = mutableListOf(getString(R.string.quality_max_label, topOption.shortLabel))
+        val keys = mutableListOf(DayTrackerPrefs.QUALITY_MAX)
+
+        supported.forEach { option ->
+            labels.add(option.detailLabel)
+            keys.add(option.key)
+        }
+
+        val currentKey = dayPrefs.getPreferredQualityKey(cameraManager.isFrontCamera)
+        val checkedIndex = keys.indexOf(currentKey).coerceAtLeast(0)
+
+        val titleRes = if (cameraManager.isFrontCamera) {
+            R.string.quality_dialog_title_front
+        } else {
+            R.string.quality_dialog_title_back
+        }
+
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(titleRes)
+            .setSingleChoiceItems(labels.toTypedArray(), checkedIndex) { dialog, which ->
+                cameraManager.selectQuality(keys[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showFocusRing(x: Float, y: Float) {
+        val ring = binding.focusRing
+        ring.animate().cancel()
+        val halfSize = ring.layoutParams.width / 2f
+        ring.x = x - halfSize
+        ring.y = y - halfSize
+        ring.scaleX = 1.25f
+        ring.scaleY = 1.25f
+        ring.alpha = 1f
+        ring.visibility = View.VISIBLE
+
+        ring.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(180L)
+            .withEndAction {
+                ring.animate()
+                    .alpha(0f)
+                    .setStartDelay(550L)
+                    .setDuration(300L)
+                    .withEndAction { ring.visibility = View.GONE }
+                    .start()
+            }
+            .start()
     }
 
     private fun hasAllPermissions(): Boolean {
@@ -337,8 +592,51 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         ).show()
     }
 
-    override fun onLensChanged(isFrontCamera: Boolean) {
-        binding.previewView.scaleX = 1f
+    override fun onLensChanged(
+        isFrontCamera: Boolean,
+        activeQuality: CameraManager.QualityOption,
+        supported: List<CameraManager.QualityOption>
+    ) {
+        binding.qualityBadge.text = activeQuality.shortLabel
+        binding.zoomBadgeText.visibility = View.GONE
+    }
+
+    override fun onTorchStateChanged(isEnabled: Boolean, isScreenFlash: Boolean) {
+        binding.torchButton.setImageResource(
+            if (isEnabled) R.drawable.ic_flash_on else R.drawable.ic_flash_off
+        )
+        binding.torchButton.setBackgroundResource(
+            if (isEnabled) R.drawable.bg_circle_button_active else R.drawable.bg_circle_button
+        )
+
+        val showScreenFlash = isEnabled && isScreenFlash
+        binding.screenFlashOverlay.visibility = if (showScreenFlash) View.VISIBLE else View.GONE
+
+        val lp = window.attributes
+        lp.screenBrightness = if (showScreenFlash) 1.0f else defaultScreenBrightness
+        window.attributes = lp
+
+        if (showScreenFlash) {
+            Toast.makeText(this, R.string.screen_flash_on_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onZoomChanged(zoomRatio: Float) {
+        uiHandler.removeCallbacks(hideZoomBadgeRunnable)
+        binding.zoomBadgeText.text = getString(R.string.zoom_format, zoomRatio)
+        binding.zoomBadgeText.alpha = 1f
+        binding.zoomBadgeText.visibility = View.VISIBLE
+        uiHandler.postDelayed(hideZoomBadgeRunnable, 1400L)
+    }
+
+    override fun onFiltersAvailabilityChanged(available: Boolean) {
+        binding.filtersButton.alpha = if (available) 1f else 0.4f
+        if (!available && isFilterStripVisible) {
+            isFilterStripVisible = false
+            binding.filterStripScroll.visibility = View.GONE
+            binding.filtersButton.setBackgroundResource(R.drawable.bg_circle_button)
+        }
+        refreshFilterIndicator()
     }
 
     private fun resetRecordingUi() {
@@ -356,6 +654,10 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         val alpha = if (enabled) 1f else 0.4f
         binding.switchCameraButton.isEnabled = enabled
         binding.switchCameraButton.alpha = alpha
+        binding.qualityBadge.isEnabled = enabled
+        binding.qualityBadge.alpha = alpha
+        binding.micButton.isEnabled = enabled
+        binding.micButton.alpha = alpha
         binding.editDayButton.isEnabled = enabled
         binding.editDayButton.alpha = alpha
         binding.clearCacheButton.isEnabled = enabled

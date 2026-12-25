@@ -18,10 +18,35 @@
         app:layout_constraintTop_toTopOf="parent"
         app:scaleType="fillCenter" />
 
+    <!-- Luminous front-camera screen flash frame -->
+    <View
+        android:id="@+id/screenFlashOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@drawable/bg_screen_flash"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Tap-to-focus reticle -->
+    <View
+        android:id="@+id/focusRing"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:alpha="0"
+        android:background="@drawable/bg_focus_ring"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <!-- Subtle top scrim for control readability -->
     <View
         android:layout_width="0dp"
-        android:layout_height="140dp"
+        android:layout_height="150dp"
         android:background="@drawable/bg_scrim_top"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -30,7 +55,7 @@
     <!-- Subtle bottom scrim for control readability -->
     <View
         android:layout_width="0dp"
-        android:layout_height="180dp"
+        android:layout_height="220dp"
         android:background="@drawable/bg_scrim_bottom"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -119,6 +144,37 @@
                 tools:text="0.0 MB" />
         </LinearLayout>
 
+        <!-- Right utility rail: Flash/Torch & Mic Mute -->
+        <LinearLayout
+            android:id="@+id/utilityRail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/clearCacheButton">
+
+            <ImageButton
+                android:id="@+id/torchButton"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_circle_button"
+                android:contentDescription="@string/torch_cd"
+                android:padding="11dp"
+                android:src="@drawable/ic_flash_off" />
+
+            <ImageButton
+                android:id="@+id/micButton"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_circle_button"
+                android:contentDescription="@string/mic_cd"
+                android:padding="11dp"
+                android:src="@drawable/ic_mic_on" />
+        </LinearLayout>
+
         <!-- Live recording status pill (pulsing red dot + 00:00 timer) -->
         <LinearLayout
             android:id="@+id/recordingStatusContainer"
@@ -155,12 +211,33 @@
                 tools:text="00:42" />
         </LinearLayout>
 
+        <!-- Transient pinch-to-zoom pill -->
+        <TextView
+            android:id="@+id/zoomBadgeText"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_pill_dark"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/recordingStatusContainer"
+            tools:text="1.5×"
+            tools:visibility="visible" />
+
         <!-- Subtle finalizing indicator -->
         <TextView
             android:id="@+id/finalizingText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="14dp"
             android:background="@drawable/bg_pill_dark"
             android:fontFamily="sans-serif-medium"
             android:paddingStart="14dp"
@@ -171,26 +248,57 @@
             android:textColor="@color/text_primary"
             android:textSize="13sp"
             android:visibility="gone"
-            app:layout_constraintBottom_toTopOf="@id/recordButton"
+            app:layout_constraintBottom_toTopOf="@id/filterStripScroll"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent" />
 
-        <!-- Bottom-Left: Subtle 720p quality badge -->
+        <!-- Collapsible Horizontal Color-Grading Filter Strip -->
+        <HorizontalScrollView
+            android:id="@+id/filterStripScroll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="18dp"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:scrollbars="none"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/recordButton"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            tools:visibility="visible">
+
+            <LinearLayout
+                android:id="@+id/filterStripContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <!-- Bottom-Left: Interactive Resolution Pill (4K / 1080p / 720p / 480p) -->
         <TextView
             android:id="@+id/qualityBadge"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_pill_dark"
+            android:clickable="true"
+            android:contentDescription="@string/quality_cd"
+            android:focusable="true"
             android:fontFamily="sans-serif-medium"
+            android:foreground="?attr/selectableItemBackground"
             android:gravity="center"
+            android:minWidth="58dp"
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:text="@string/quality_badge"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/text_primary"
             android:textSize="12sp"
             app:layout_constraintBottom_toBottomOf="@id/recordButton"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="@id/recordButton" />
+            app:layout_constraintTop_toTopOf="@id/recordButton"
+            tools:text="4K" />
 
         <!-- Bottom-Center: Primary Record / Stop Button -->
         <FrameLayout
@@ -213,14 +321,45 @@
                 android:background="@drawable/bg_record_inner_idle" />
         </FrameLayout>
 
+        <!-- Filters Toggle Button (between Record and Switch Camera) -->
+        <FrameLayout
+            android:id="@+id/filterToggleContainer"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginEnd="10dp"
+            app:layout_constraintBottom_toBottomOf="@id/recordButton"
+            app:layout_constraintEnd_toStartOf="@id/switchCameraButton"
+            app:layout_constraintTop_toTopOf="@id/recordButton">
+
+            <ImageButton
+                android:id="@+id/filtersButton"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/bg_circle_button"
+                android:contentDescription="@string/filters_cd"
+                android:padding="12dp"
+                android:src="@drawable/ic_filter" />
+
+            <View
+                android:id="@+id/activeFilterDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_filter_dot"
+                android:visibility="gone"
+                tools:visibility="visible" />
+        </FrameLayout>
+
         <!-- Bottom-Right: Front / Rear Camera Switch Button -->
         <ImageButton
             android:id="@+id/switchCameraButton"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
             android:background="@drawable/bg_circle_button"
             android:contentDescription="@string/switch_camera_cd"
-            android:padding="14dp"
+            android:padding="13dp"
             android:src="@drawable/ic_camera_switch"
             app:layout_constraintBottom_toBottomOf="@id/recordButton"
             app:layout_constraintEnd_toEndOf="parent"
