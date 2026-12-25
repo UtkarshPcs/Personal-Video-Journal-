@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DayLog</string>
+    <string name="day_label">Day %1$d</string>
+    <string name="edit_day_cd">Edit day number</string>
+    <string name="clear_cache_label">%1$.1f MB</string>
+    <string name="clear_cache_cd">Clear cached recordings</string>
+    <string name="switch_camera_cd">Switch between front and rear camera</string>
+    <string name="record_cd">Start or stop recording</string>
+    <string name="initial_timer">00:00</string>
+    <string name="finalizing_label">Saving…</string>
+
+    <string name="edit_day_title">Set Day Number</string>
+    <string name="edit_day_hint">Day number (1 or higher)</string>
+    <string name="edit_day_invalid">Enter a valid day number (1 or higher)</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="clear_cache_title">Clear Cached Videos?</string>
+    <string name="clear_cache_message">This deletes %1$.1f MB (%2$d file(s)) from DayLog\'s private cache. Only do this after Google Drive finishes uploading.</string>
+    <string name="clear">Clear</string>
+    <string name="cache_already_empty">Cache is already empty</string>
+    <string name="cache_cleared">Cleared %1$.1f MB from cache</string>
+
+    <string name="permission_title">Camera &amp; Mic Needed</string>
+    <string name="permission_message">DayLog records directly to private cache and shares to Google Drive. Grant Camera and Microphone permissions to begin.</string>
+    <string name="permission_grant">Grant Permissions</string>
+    <string name="permission_settings">Open Settings</string>
+
+    <string name="drive_chooser_title">Save %1$s</string>
+    <string name="drive_share_failed">No app found to share this video</string>
+    <string name="recording_saved_toast">Saved %1$s — scheduled cleanup in 2h</string>
+    <string name="recording_error_toast">Recording failed: %1$s</string>
+    <string name="camera_error_toast">Camera unavailable: %1$s</string>
+    <string name="quality_badge">720p</string>
+</resources>
