@@ -5,13 +5,18 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import android.util.Rational
+import android.view.Surface
+import androidx.annotation.OptIn
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.ExperimentalPersistentRecording
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -27,9 +32,11 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Encapsulates CameraX preview, front/rear lens switching, per-lens max resolution selection
- * (4K / 1080p / 720p / 480p), hardware torch / front screen-flash, pinch-to-zoom, tap-to-focus,
- * mic mute toggle, and real-time OpenGL color-grading filters baked directly into `.mp4` output.
+ * Encapsulates CameraX preview, front/rear lens switching (including seamless mid-recording
+ * lens flip via `asPersistentRecording()` with a shared `ViewPort` — no dual-camera streaming),
+ * per-lens max resolution selection (4K / 1080p / 720p / 480p), hardware torch / front
+ * screen-flash, pinch-to-zoom, tap-to-focus, mic mute toggle, and real-time OpenGL
+ * color-grading filters baked directly into `.mp4` output.
  */
 class CameraManager(
     private val context: Context,
@@ -54,6 +61,7 @@ class CameraManager(
         fun onRecordingError(message: String)
         fun onCameraError(message: String)
         fun onLensChanged(isFrontCamera: Boolean, activeQuality: QualityOption, supported: List<QualityOption>)
+        fun onCameraFlipStateChanged(isFlipping: Boolean)
         fun onTorchStateChanged(isEnabled: Boolean, isScreenFlash: Boolean)
         fun onZoomChanged(zoomRatio: Float)
         fun onFiltersAvailabilityChanged(available: Boolean)
@@ -61,9 +69,13 @@ class CameraManager(
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
+    private var preview: Preview? = null
     private var videoCapture: VideoCapture<Recorder>? = null
+    private var sharedViewPort: ViewPort? = null
     private var activeRecording: Recording? = null
     private var isFinalizing: Boolean = false
+    private var isFlipping: Boolean = false
+    private var boundWithColorEffect: Boolean = false
     private var currentSelector: CameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
 
     private val colorGradeProcessor = ColorGradeProcessor(dayPrefs.getActiveFilter())
@@ -114,9 +126,18 @@ class CameraManager(
         )
     }
 
+    /**
+     * Switches between front and rear cameras.
+     *
+     * While a persistent recording is active, this performs an unbroken single-file lens flip:
+     * `recording.pause()` → `cameraProvider.unbindAll()` → toggle `CameraSelector` →
+     * rebind the existing `Preview` & `VideoCapture` with a shared `ViewPort` →
+     * `recording.resume()`.
+     */
     fun switchCamera() {
-        if (isBusy) return
+        if (isFinalizing || isFlipping) return
         val provider = cameraProvider ?: return
+        val previousSelector = currentSelector
         val targetSelector = if (currentSelector == CameraSelector.DEFAULT_FRONT_CAMERA) {
             CameraSelector.DEFAULT_BACK_CAMERA
         } else {
@@ -129,12 +150,87 @@ class CameraManager(
         }
 
         disableAllFlash()
+
+        val ongoingRecording = activeRecording
+        if (ongoingRecording != null) {
+            flipCameraDuringRecording(provider, ongoingRecording, previousSelector, targetSelector)
+            return
+        }
+
         currentSelector = targetSelector
         try {
             bindCurrentLens(provider)
         } catch (e: Exception) {
+            currentSelector = previousSelector
             Log.e(TAG, "Failed to switch camera", e)
             listener.onCameraError(e.localizedMessage ?: "Failed to switch camera")
+        }
+    }
+
+    private fun flipCameraDuringRecording(
+        provider: ProcessCameraProvider,
+        recording: Recording,
+        previousSelector: CameraSelector,
+        targetSelector: CameraSelector
+    ) {
+        val existingPreview = preview ?: return
+        val existingVideoCapture = videoCapture ?: return
+        val flipViewPort = sharedViewPort ?: buildSharedViewPort()
+        sharedViewPort = flipViewPort
+
+        isFlipping = true
+        listener.onCameraFlipStateChanged(true)
+
+        try {
+            recording.pause()
+            provider.unbindAll()
+            currentSelector = targetSelector
+
+            val reboundWithEffect = rebindExistingUseCases(
+                provider = provider,
+                selector = currentSelector,
+                previewUseCase = existingPreview,
+                videoCaptureUseCase = existingVideoCapture,
+                viewPort = flipViewPort,
+                attachColorEffect = boundWithColorEffect
+            )
+            boundWithColorEffect = reboundWithEffect
+            filtersAvailable = reboundWithEffect
+            listener.onFiltersAvailabilityChanged(reboundWithEffect)
+
+            recording.resume()
+
+            val supported = querySupportedQualities(provider, currentSelector)
+            supportedQualities = supported
+            listener.onLensChanged(isFrontCamera, activeQualityOption, supported)
+            Log.d(
+                TAG,
+                "Flipped mid-recording to ${if (isFrontCamera) "FRONT" else "BACK"} camera"
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Mid-recording camera flip failed; attempting recovery", e)
+            try {
+                currentSelector = previousSelector
+                provider.unbindAll()
+                val recoveredWithEffect = rebindExistingUseCases(
+                    provider = provider,
+                    selector = currentSelector,
+                    previewUseCase = existingPreview,
+                    videoCaptureUseCase = existingVideoCapture,
+                    viewPort = flipViewPort,
+                    attachColorEffect = boundWithColorEffect
+                )
+                boundWithColorEffect = recoveredWithEffect
+                filtersAvailable = recoveredWithEffect
+                listener.onFiltersAvailabilityChanged(recoveredWithEffect)
+                recording.resume()
+            } catch (recoverError: Exception) {
+                Log.e(TAG, "Failed to recover camera after mid-recording flip error", recoverError)
+            }
+            listener.onCameraError(e.localizedMessage ?: "Failed to flip camera")
+        } finally {
+            isFlipping = false
+            listener.onCameraFlipStateChanged(false)
         }
     }
 
@@ -211,6 +307,7 @@ class CameraManager(
         cam.cameraControl.startFocusAndMetering(action)
     }
 
+    @OptIn(ExperimentalPersistentRecording::class)
     @SuppressLint("MissingPermission")
     fun startRecording(dayNumber: Int) {
         if (isBusy) return
@@ -218,6 +315,9 @@ class CameraManager(
             listener.onCameraError("Camera is not ready yet")
             return
         }
+
+        // Snapshot shared ViewPort when recording starts so mid-recording flips keep identical framing.
+        sharedViewPort = buildSharedViewPort() ?: sharedViewPort
 
         val outputFile = DayTrackerPrefs.getVideoFileForDay(context, dayNumber)
         if (outputFile.exists()) {
@@ -230,7 +330,9 @@ class CameraManager(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
-        var pendingRecording = capture.output.prepareRecording(context, fileOutputOptions)
+        var pendingRecording = capture.output
+            .prepareRecording(context, fileOutputOptions)
+            .asPersistentRecording()
         if (hasAudioPermission && audioEnabled) {
             pendingRecording = pendingRecording.withAudioEnabled()
         }
@@ -240,6 +342,14 @@ class CameraManager(
             when (event) {
                 is VideoRecordEvent.Start -> {
                     listener.onRecordingStarted()
+                }
+
+                is VideoRecordEvent.Pause -> {
+                    Log.d(TAG, "Persistent recording paused for lens flip")
+                }
+
+                is VideoRecordEvent.Resume -> {
+                    Log.d(TAG, "Persistent recording resumed on new lens")
                 }
 
                 is VideoRecordEvent.Status -> {
@@ -252,6 +362,7 @@ class CameraManager(
                 is VideoRecordEvent.Finalize -> {
                     activeRecording = null
                     isFinalizing = false
+                    isFlipping = false
 
                     val savedSuccessfully = !event.hasError() &&
                         outputFile.exists() &&
@@ -284,12 +395,14 @@ class CameraManager(
     fun release() {
         disableAllFlash()
         try {
+            // Persistent recordings must be explicitly stopped or closed on teardown.
             activeRecording?.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping recording on release", e)
         } finally {
             activeRecording = null
             isFinalizing = false
+            isFlipping = false
         }
         cameraProvider?.unbindAll()
         colorGradeProcessor.release()
@@ -315,15 +428,102 @@ class CameraManager(
         val chosenOption = resolveQualityOption(supported, preferredKey)
         activeQualityOption = chosenOption
 
-        val boundWithEffects = bindUseCases(
+        val newPreview = Preview.Builder()
+            .build()
+            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+
+        val qualitySelector = QualitySelector.from(
+            chosenOption.quality,
+            FallbackStrategy.lowerQualityOrHigherThan(chosenOption.quality)
+        )
+
+        val recorder = Recorder.Builder()
+            .setQualitySelector(qualitySelector)
+            .build()
+
+        val newVideoCapture = VideoCapture.withOutput(recorder)
+        val viewPort = buildSharedViewPort()
+
+        preview = newPreview
+        videoCapture = newVideoCapture
+        sharedViewPort = viewPort
+
+        val attachedEffect = rebindExistingUseCases(
             provider = provider,
             selector = currentSelector,
-            qualityOption = chosenOption,
+            previewUseCase = newPreview,
+            videoCaptureUseCase = newVideoCapture,
+            viewPort = viewPort,
             attachColorEffect = true
         )
-        filtersAvailable = boundWithEffects
-        listener.onFiltersAvailabilityChanged(boundWithEffects)
+        boundWithColorEffect = attachedEffect
+        filtersAvailable = attachedEffect
+        listener.onFiltersAvailabilityChanged(attachedEffect)
         listener.onLensChanged(isFrontCamera, chosenOption, supported)
+    }
+
+    private fun rebindExistingUseCases(
+        provider: ProcessCameraProvider,
+        selector: CameraSelector,
+        previewUseCase: Preview,
+        videoCaptureUseCase: VideoCapture<Recorder>,
+        viewPort: ViewPort?,
+        attachColorEffect: Boolean
+    ): Boolean {
+        provider.unbindAll()
+
+        if (attachColorEffect) {
+            try {
+                val useCaseGroup = UseCaseGroup.Builder()
+                    .addUseCase(previewUseCase)
+                    .addUseCase(videoCaptureUseCase)
+                    .addEffect(colorGradeEffect)
+                    .apply {
+                        if (viewPort != null) setViewPort(viewPort)
+                    }
+                    .build()
+                camera = provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
+                return true
+            } catch (e: Exception) {
+                Log.w(
+                    TAG,
+                    "Binding with ColorGradeCameraEffect failed at ${activeQualityOption.shortLabel}; falling back without effect.",
+                    e
+                )
+                provider.unbindAll()
+            }
+        }
+
+        if (viewPort != null) {
+            val useCaseGroup = UseCaseGroup.Builder()
+                .addUseCase(previewUseCase)
+                .addUseCase(videoCaptureUseCase)
+                .setViewPort(viewPort)
+                .build()
+            camera = provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
+        } else {
+            camera = provider.bindToLifecycle(
+                lifecycleOwner,
+                selector,
+                previewUseCase,
+                videoCaptureUseCase
+            )
+        }
+        return false
+    }
+
+    private fun buildSharedViewPort(): ViewPort? {
+        previewView.viewPort?.let { return it }
+        val width = previewView.width
+        val height = previewView.height
+        val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+        return if (width > 0 && height > 0) {
+            ViewPort.Builder(Rational(width, height), rotation)
+                .setScaleType(ViewPort.FILL_CENTER)
+                .build()
+        } else {
+            null
+        }
     }
 
     private fun querySupportedQualities(
@@ -348,56 +548,6 @@ class CameraManager(
         return supported.firstOrNull { it.key == preferredKey }
             ?: supported.firstOrNull()
             ?: DEFAULT_HD_OPTION
-    }
-
-    private fun bindUseCases(
-        provider: ProcessCameraProvider,
-        selector: CameraSelector,
-        qualityOption: QualityOption,
-        attachColorEffect: Boolean
-    ): Boolean {
-        val preview = Preview.Builder()
-            .build()
-            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-
-        val qualitySelector = QualitySelector.from(
-            qualityOption.quality,
-            FallbackStrategy.lowerQualityOrHigherThan(qualityOption.quality)
-        )
-
-        val recorder = Recorder.Builder()
-            .setQualitySelector(qualitySelector)
-            .build()
-
-        val capture = VideoCapture.withOutput(recorder)
-        videoCapture = capture
-
-        provider.unbindAll()
-
-        if (attachColorEffect) {
-            try {
-                val useCaseGroup = UseCaseGroup.Builder()
-                    .addUseCase(preview)
-                    .addUseCase(capture)
-                    .addEffect(colorGradeEffect)
-                    .apply {
-                        previewView.viewPort?.let { setViewPort(it) }
-                    }
-                    .build()
-                camera = provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
-                return true
-            } catch (e: Exception) {
-                Log.w(
-                    TAG,
-                    "Binding with ColorGradeCameraEffect failed at ${qualityOption.shortLabel}; falling back without effect.",
-                    e
-                )
-                provider.unbindAll()
-            }
-        }
-
-        camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-        return false
     }
 
     companion object {

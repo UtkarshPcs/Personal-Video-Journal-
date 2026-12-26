@@ -287,6 +287,10 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         }
 
         binding.switchCameraButton.setOnClickListener {
+            binding.switchCameraButton.animate()
+                .rotationBy(180f)
+                .setDuration(260L)
+                .start()
             cameraManager.switchCamera()
         }
 
@@ -525,6 +529,9 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
     override fun onRecordingStarted() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setControlsEnabledForIdle(enabled = false)
+        binding.switchCameraButton.isEnabled = true
+        binding.switchCameraButton.alpha = 1f
+        binding.flipCameraLabel.visibility = View.VISIBLE
         binding.finalizingText.visibility = View.GONE
         binding.recordingTimerText.text = getString(R.string.initial_timer)
         binding.recordingStatusContainer.visibility = View.VISIBLE
@@ -546,6 +553,9 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
     override fun onRecordingFinalizing() {
         binding.recordButton.isEnabled = false
         binding.recordButton.alpha = 0.6f
+        binding.switchCameraButton.isEnabled = false
+        binding.switchCameraButton.alpha = 0.4f
+        binding.flipCameraLabel.visibility = View.GONE
         binding.finalizingText.visibility = View.VISIBLE
         stopPulseAnimation()
     }
@@ -601,6 +611,12 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         binding.zoomBadgeText.visibility = View.GONE
     }
 
+    override fun onCameraFlipStateChanged(isFlipping: Boolean) {
+        binding.switchCameraButton.isEnabled = !isFlipping
+        binding.switchCameraButton.alpha = if (isFlipping) 0.5f else 1f
+        binding.recordButton.isEnabled = !isFlipping
+    }
+
     override fun onTorchStateChanged(isEnabled: Boolean, isScreenFlash: Boolean) {
         binding.torchButton.setImageResource(
             if (isEnabled) R.drawable.ic_flash_on else R.drawable.ic_flash_off
@@ -643,17 +659,18 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         stopPulseAnimation()
         binding.recordingStatusContainer.visibility = View.GONE
+        binding.flipCameraLabel.visibility = View.GONE
         binding.finalizingText.visibility = View.GONE
         binding.recordButton.isEnabled = true
         binding.recordButton.alpha = 1f
+        binding.switchCameraButton.isEnabled = true
+        binding.switchCameraButton.alpha = 1f
         morphRecordButton(isRecording = false)
         setControlsEnabledForIdle(enabled = true)
     }
 
     private fun setControlsEnabledForIdle(enabled: Boolean) {
         val alpha = if (enabled) 1f else 0.4f
-        binding.switchCameraButton.isEnabled = enabled
-        binding.switchCameraButton.alpha = alpha
         binding.qualityBadge.isEnabled = enabled
         binding.qualityBadge.alpha = alpha
         binding.micButton.isEnabled = enabled

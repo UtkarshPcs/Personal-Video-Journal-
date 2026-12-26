@@ -5,7 +5,8 @@
     <string name="edit_day_cd">Edit day number</string>
     <string name="clear_cache_label">%1$.1f MB</string>
     <string name="clear_cache_cd">Clear cached recordings</string>
-    <string name="switch_camera_cd">Switch between front and rear camera</string>
+    <string name="switch_camera_cd">Flip Camera</string>
+    <string name="flip_camera_short">Flip</string>
     <string name="record_cd">Start or stop recording</string>
     <string name="torch_cd">Toggle flashlight or screen flash</string>
     <string name="mic_cd">Toggle microphone audio</string>

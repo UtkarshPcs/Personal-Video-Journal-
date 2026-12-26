@@ -352,7 +352,7 @@
                 tools:visibility="visible" />
         </FrameLayout>
 
-        <!-- Bottom-Right: Front / Rear Camera Switch Button -->
+        <!-- Bottom-Right: Front / Rear Flip Camera Button (stays visible & active while recording) -->
         <ImageButton
             android:id="@+id/switchCameraButton"
             android:layout_width="50dp"
@@ -364,6 +364,21 @@
             app:layout_constraintBottom_toBottomOf="@id/recordButton"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="@id/recordButton" />
+
+        <TextView
+            android:id="@+id/flipCameraLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/flip_camera_short"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="@id/switchCameraButton"
+            app:layout_constraintStart_toStartOf="@id/switchCameraButton"
+            app:layout_constraintTop_toBottomOf="@id/switchCameraButton"
+            tools:visibility="visible" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 

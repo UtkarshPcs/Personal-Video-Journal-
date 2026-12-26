@@ -73,6 +73,7 @@ class ColorGradeProcessor(
 
     private var inputSurfaceTexture: SurfaceTexture? = null
     private var inputSurface: Surface? = null
+    private var releaseActiveInput: (() -> Unit)? = null
     private val outputSurfaces = LinkedHashMap<SurfaceOutput, EGLSurface>()
 
     private val textureMatrix = FloatArray(16)
@@ -134,8 +135,11 @@ class ColorGradeProcessor(
         val surface = Surface(surfaceTexture)
         inputSurfaceTexture = surfaceTexture
         inputSurface = surface
+        var cleanedUp = false
 
         request.provideSurface(surface, glExecutor) {
+            if (cleanedUp) return@provideSurface
+            cleanedUp = true
             surfaceTexture.setOnFrameAvailableListener(null)
             surfaceTexture.release()
             surface.release()
@@ -221,11 +225,17 @@ class ColorGradeProcessor(
     }
 
     private fun releaseInputSurface() {
-        inputSurfaceTexture?.setOnFrameAvailableListener(null)
-        inputSurfaceTexture?.release()
-        inputSurfaceTexture = null
-        inputSurface?.release()
-        inputSurface = null
+        val cleanup = releaseActiveInput
+        releaseActiveInput = null
+        if (cleanup != null) {
+            cleanup()
+        } else {
+            inputSurfaceTexture?.setOnFrameAvailableListener(null)
+            inputSurfaceTexture?.release()
+            inputSurfaceTexture = null
+            inputSurface?.release()
+            inputSurface = null
+        }
     }
 
     private fun renderLatestFrame() {
