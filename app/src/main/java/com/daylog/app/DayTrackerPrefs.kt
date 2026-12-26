@@ -5,11 +5,11 @@ import android.content.SharedPreferences
 import java.io.File
 
 /**
- * Persists the sequential journal day counter, user camera preferences (per-lens resolution,
- * active color-grading filter, mic toggle), and manages DayLog's private cache directory.
+ * Persists the sequential journal day counter, camera preferences, Google Drive target folder,
+ * and manages DayLog's private `cacheDir/pending_uploads/` directory.
  *
- * Recordings are stored strictly inside `context.cacheDir/recordings/` as `Day_<X>.mp4`
- * so nothing ever touches public MediaStore or the device gallery.
+ * Recordings are stored strictly inside `context.cacheDir/pending_uploads/` as `Day_<X>.mp4`
+ * so nothing ever touches public MediaStore or the phone's gallery.
  */
 class DayTrackerPrefs(context: Context) {
 
@@ -55,6 +55,34 @@ class DayTrackerPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_AUDIO_ENABLED, enabled).apply()
     }
 
+    // --- Google Drive Folder Persistence ---
+
+    fun getDriveFolderId(): String? = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun getDriveFolderName(): String? = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() }
+
+    fun setDriveFolder(folderId: String, folderName: String) {
+        prefs.edit()
+            .putString(KEY_DRIVE_FOLDER_ID, folderId)
+            .putString(KEY_DRIVE_FOLDER_NAME, folderName)
+            .apply()
+    }
+
+    fun clearDriveFolder() {
+        prefs.edit()
+            .remove(KEY_DRIVE_FOLDER_ID)
+            .remove(KEY_DRIVE_FOLDER_NAME)
+            .apply()
+    }
+
+    // --- Sync Status Persistence (for display across app restarts) ---
+
+    fun getLastSyncStatus(): String? = prefs.getString(KEY_LAST_SYNC_STATUS, null)
+
+    fun setLastSyncStatus(status: String) {
+        prefs.edit().putString(KEY_LAST_SYNC_STATUS, status).apply()
+    }
+
     data class CacheStats(
         val fileCount: Int,
         val sizeBytes: Long
@@ -70,9 +98,13 @@ class DayTrackerPrefs(context: Context) {
         private const val KEY_QUALITY_BACK = "quality_back"
         private const val KEY_FILTER = "active_filter"
         private const val KEY_AUDIO_ENABLED = "audio_enabled"
+        private const val KEY_DRIVE_FOLDER_ID = "drive_folder_id"
+        private const val KEY_DRIVE_FOLDER_NAME = "drive_folder_name"
+        private const val KEY_LAST_SYNC_STATUS = "last_sync_status"
         private const val DEFAULT_DAY = 1
         const val QUALITY_MAX = "MAX"
-        const val RECORDINGS_DIR_NAME = "recordings"
+        const val RECORDINGS_DIR_NAME = "pending_uploads"
+        const val DEFAULT_DRIVE_FOLDER_NAME = "VideoJournal"
 
         fun getRecordingsDir(context: Context): File {
             val dir = File(context.applicationContext.cacheDir, RECORDINGS_DIR_NAME)
@@ -86,6 +118,15 @@ class DayTrackerPrefs(context: Context) {
             return File(getRecordingsDir(context), "Day_${day}.mp4")
         }
 
+        fun getPendingVideoFiles(context: Context): List<File> {
+            val dir = File(context.applicationContext.cacheDir, RECORDINGS_DIR_NAME)
+            if (!dir.exists() || !dir.isDirectory) return emptyList()
+            return dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".mp4", ignoreCase = true) && it.length() > 0L }
+                ?.sortedBy { it.name }
+                ?: emptyList()
+        }
+
         fun getCacheStats(context: Context): CacheStats {
             val dir = File(context.applicationContext.cacheDir, RECORDINGS_DIR_NAME)
             if (!dir.exists() || !dir.isDirectory) {
@@ -97,7 +138,7 @@ class DayTrackerPrefs(context: Context) {
         }
 
         /**
-         * Deletes every cached recording file inside `cacheDir/recordings/`.
+         * Deletes every cached file inside `cacheDir/pending_uploads/`.
          * Returns the number of bytes freed.
          */
         fun clearCache(context: Context): Long {

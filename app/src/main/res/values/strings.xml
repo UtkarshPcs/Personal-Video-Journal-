@@ -4,7 +4,7 @@
     <string name="day_label">Day %1$d</string>
     <string name="edit_day_cd">Edit day number</string>
     <string name="clear_cache_label">%1$.1f MB</string>
-    <string name="clear_cache_cd">Clear cached recordings</string>
+    <string name="clear_cache_cd">Manage cached uploads</string>
     <string name="switch_camera_cd">Flip Camera</string>
     <string name="flip_camera_short">Flip</string>
     <string name="record_cd">Start or stop recording</string>
@@ -12,6 +12,8 @@
     <string name="mic_cd">Toggle microphone audio</string>
     <string name="filters_cd">Toggle color grading filters</string>
     <string name="quality_cd">Select video resolution</string>
+    <string name="drive_folder_cd">Select Google Drive folder</string>
+    <string name="drive_account_cd">Google Drive account and sync status</string>
     <string name="initial_timer">00:00</string>
     <string name="finalizing_label">Saving…</string>
     <string name="zoom_format">%1$.1f×</string>
@@ -26,20 +28,45 @@
     <string name="quality_dialog_title_back">Rear Camera Resolution</string>
     <string name="quality_max_label">Max Available (%1$s)</string>
 
-    <string name="clear_cache_title">Clear Cached Videos?</string>
-    <string name="clear_cache_message">This deletes %1$.1f MB (%2$d file(s)) from DayLog\'s private cache. Only do this after Google Drive finishes uploading.</string>
-    <string name="clear">Clear</string>
-    <string name="cache_already_empty">Cache is already empty</string>
+    <string name="drive_not_signed_in">Not signed in • Tap to sign in</string>
+    <string name="drive_status_idle">Idle</string>
+    <string name="drive_status_all_synced">All synced</string>
+    <string name="drive_status_pending">Pending (%1$d)</string>
+    <string name="drive_select_folder">Select Drive Folder</string>
+    <string name="drive_folder_dialog_title">Choose Drive Folder</string>
+    <string name="drive_folder_loading">Loading Google Drive folders…</string>
+    <string name="drive_folder_empty">No folders yet. Tap + New Folder to create one.</string>
+    <string name="drive_folder_new">+ New Folder</string>
+    <string name="drive_folder_create_title">Create Drive Folder</string>
+    <string name="drive_folder_create_hint">Video Journal</string>
+    <string name="drive_folder_created">Folder \"%1$s\" selected</string>
+    <string name="drive_folder_selected">Uploading to \"%1$s\"</string>
+    <string name="drive_folder_error">Could not access Drive folders: %1$s</string>
+    <string name="drive_sign_in_failed">Google Sign-In failed (code %1$d)</string>
+    <string name="drive_sign_in_cancelled">Sign-in skipped — tap Drive status to sign in</string>
+    <string name="drive_account_dialog_title">Google Drive Account</string>
+    <string name="drive_switch_account">Switch Account</string>
+    <string name="drive_retry_uploads">Retry Pending Uploads</string>
+
+    <string name="cache_dialog_title">Pending Uploads &amp; Cache</string>
+    <string name="cache_dialog_message">%1$.1f MB (%2$d file(s)) stored in private cache.\nFiles are automatically deleted only after Google Drive confirms exact file size.</string>
+    <string name="clear_cache_warning_title">Delete Un-Uploaded Videos?</string>
+    <string name="clear_cache_warning_message">%1$d file(s) (%2$.1f MB) have not finished verified upload yet. Delete them anyway?</string>
+    <string name="clear">Clear Cache</string>
+    <string name="delete_anyway">Delete Anyway</string>
+    <string name="cache_already_empty">Cache is empty — all synced!</string>
     <string name="cache_cleared">Cleared %1$.1f MB from cache</string>
+    <string name="retries_queued">Retrying %1$d pending upload(s)…</string>
 
     <string name="permission_title">Camera &amp; Mic Needed</string>
-    <string name="permission_message">DayLog records directly to private cache and shares to Google Drive. Grant Camera and Microphone permissions to begin.</string>
+    <string name="permission_message">DayLog records directly to private cache and uploads securely to Google Drive. Grant Camera and Microphone permissions to begin.</string>
     <string name="permission_grant">Grant Permissions</string>
     <string name="permission_settings">Open Settings</string>
 
     <string name="drive_chooser_title">Save %1$s</string>
     <string name="drive_share_failed">No app found to share this video</string>
-    <string name="recording_saved_toast">Saved %1$s — scheduled cleanup in 2h</string>
+    <string name="recording_saved_toast">Saved %1$s — uploading to Drive…</string>
+    <string name="recording_saved_sign_in_toast">Saved %1$s — sign in to upload to Drive</string>
     <string name="recording_error_toast">Recording failed: %1$s</string>
     <string name="camera_error_toast">Camera unavailable: %1$s</string>
     <string name="filters_unavailable_toast">Filters unavailable at this resolution on this device</string>

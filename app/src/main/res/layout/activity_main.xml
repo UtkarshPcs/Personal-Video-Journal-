@@ -46,7 +46,7 @@
     <!-- Subtle top scrim for control readability -->
     <View
         android:layout_width="0dp"
-        android:layout_height="150dp"
+        android:layout_height="190dp"
         android:background="@drawable/bg_scrim_top"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -109,7 +109,7 @@
                 android:src="@drawable/ic_edit" />
         </LinearLayout>
 
-        <!-- Top-Right: Clear cache button with live MB size -->
+        <!-- Top-Right: Pending Cache / Retry / Clear pill -->
         <LinearLayout
             android:id="@+id/clearCacheButton"
             android:layout_width="wrap_content"
@@ -142,6 +142,110 @@
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 tools:text="0.0 MB" />
+        </LinearLayout>
+
+        <!-- Drive Account & Sync Status Pill (under Day counter) -->
+        <LinearLayout
+            android:id="@+id/driveStatusButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_pill_dark"
+            android:clickable="true"
+            android:contentDescription="@string/drive_account_cd"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:maxWidth="240dp"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="7dp"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintEnd_toStartOf="@id/utilityRail"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/dayBadgeContainer">
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_cloud_upload" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/driveAccountText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="@string/drive_not_signed_in"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp"
+                    tools:text="utkarsh@gmail.com" />
+
+                <TextView
+                    android:id="@+id/driveSyncStatusText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/drive_status_idle"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10sp"
+                    tools:text="All synced" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Select Drive Folder Pill (below Drive status pill) -->
+        <LinearLayout
+            android:id="@+id/driveFolderButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_pill_dark"
+            android:clickable="true"
+            android:contentDescription="@string/drive_folder_cd"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="14dp"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintEnd_toStartOf="@id/utilityRail"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/driveStatusButton">
+
+            <ImageView
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_folder" />
+
+            <TextView
+                android:id="@+id/driveFolderText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/drive_select_folder"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                tools:text="VideoJournal" />
         </LinearLayout>
 
         <!-- Right utility rail: Flash/Torch & Mic Mute -->
@@ -180,7 +284,7 @@
             android:id="@+id/recordingStatusContainer"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:background="@drawable/bg_pill_dark"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -189,7 +293,7 @@
             android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/dayBadgeContainer"
+            app:layout_constraintTop_toBottomOf="@id/driveFolderButton"
             tools:visibility="visible">
 
             <View

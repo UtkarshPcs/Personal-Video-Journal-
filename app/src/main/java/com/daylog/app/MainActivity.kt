@@ -33,8 +33,17 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.daylog.app.databinding.ActivityMainBinding
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.common.api.ApiException
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
@@ -51,6 +60,8 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
     private var requestedPermissionsOnce = false
     private var cameraStarted = false
     private var isFilterStripVisible = false
+    private var hasAutoPromptedSignIn = false
+    private var pendingOpenFolderPickerAfterSignIn = false
     private var defaultScreenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
     private val hideZoomBadgeRunnable = Runnable {
@@ -75,8 +86,57 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         if (allGranted || hasAllPermissions()) {
             showPermissionOverlay(visible = false)
             ensureCameraStarted()
+            maybeAutoPromptGoogleSignIn()
         } else {
             showPermissionOverlay(visible = true)
+        }
+    }
+
+    private val googleSignInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        try {
+            val account = task.getResult(ApiException::class.java)
+            if (DriveManager.hasDrivePermission(account)) {
+                refreshDriveUi()
+                val queued = DriveUploadWorker.retryAllPending(this)
+                if (queued > 0) {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.retries_queued, queued),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                if (pendingOpenFolderPickerAfterSignIn) {
+                    pendingOpenFolderPickerAfterSignIn = false
+                    openDriveFolderPicker()
+                }
+            } else {
+                pendingOpenFolderPickerAfterSignIn = false
+                DriveManager.updateStatus(this, "Drive permission needed")
+                refreshDriveUi()
+            }
+        } catch (e: ApiException) {
+            pendingOpenFolderPickerAfterSignIn = false
+            if (e.statusCode == 12501) { // SIGN_IN_CANCELLED
+                Toast.makeText(this, R.string.drive_sign_in_cancelled, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    getString(R.string.drive_sign_in_failed, e.statusCode),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            refreshDriveUi()
+        }
+    }
+
+    private val recoverAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (DriveManager.getSignedInAccountWithDriveScope(this) != null) {
+            openDriveFolderPicker()
         }
     }
 
@@ -100,13 +160,16 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         setupFilterStrip()
         setupCameraGestures()
         setupClickListeners()
+        observeDriveUploads()
         refreshDayAndCacheUi()
+        refreshDriveUi()
         refreshMicUi()
         refreshFilterIndicator()
 
         if (hasAllPermissions()) {
             showPermissionOverlay(visible = false)
             ensureCameraStarted()
+            maybeAutoPromptGoogleSignIn()
         } else {
             showPermissionOverlay(visible = true)
             requestRequiredPermissions()
@@ -116,6 +179,7 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
     override fun onResume() {
         super.onResume()
         refreshDayAndCacheUi()
+        refreshDriveUi()
         if (hasAllPermissions() && binding.permissionOverlay.visibility == View.VISIBLE) {
             showPermissionOverlay(visible = false)
             ensureCameraStarted()
@@ -152,6 +216,255 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
             )
             insets
         }
+    }
+
+    private fun observeDriveUploads() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                DriveManager.syncStatus.collect { status ->
+                    if (!status.isNullOrBlank()) {
+                        refreshDriveUi(overrideStatus = status)
+                    }
+                }
+            }
+        }
+
+        WorkManager.getInstance(this)
+            .getWorkInfosByTagLiveData(DriveUploadWorker.TAG_UPLOAD)
+            .observe(this) { infos ->
+                val runningCount = infos.count { it.state == WorkInfo.State.RUNNING }
+                val enqueuedCount = infos.count { it.state == WorkInfo.State.ENQUEUED }
+                val pendingFiles = DayTrackerPrefs.getPendingVideoFiles(this).size
+
+                refreshDayAndCacheUi()
+                if (runningCount == 0 && enqueuedCount == 0 && pendingFiles == 0) {
+                    refreshDriveUi(overrideStatus = getString(R.string.drive_status_all_synced))
+                } else if (runningCount == 0 && enqueuedCount > 0) {
+                    refreshDriveUi(
+                        overrideStatus = getString(R.string.drive_status_pending, pendingFiles)
+                    )
+                } else {
+                    refreshDriveUi()
+                }
+            }
+    }
+
+    private fun maybeAutoPromptGoogleSignIn() {
+        if (hasAutoPromptedSignIn) return
+        val account = DriveManager.getSignedInAccountWithDriveScope(this)
+        if (account == null) {
+            hasAutoPromptedSignIn = true
+            launchGoogleSignIn()
+        } else {
+            val pending = DayTrackerPrefs.getPendingVideoFiles(this)
+            if (pending.isNotEmpty()) {
+                DriveUploadWorker.retryAllPending(this)
+            }
+        }
+    }
+
+    private fun launchGoogleSignIn() {
+        hasAutoPromptedSignIn = true
+        googleSignInLauncher.launch(DriveManager.getSignInIntent(this))
+    }
+
+    private fun refreshDriveUi(overrideStatus: String? = null) {
+        val account = DriveManager.getSignedInAccountWithDriveScope(this)
+        val pendingCount = DayTrackerPrefs.getPendingVideoFiles(this).size
+
+        if (account == null) {
+            binding.driveAccountText.text = getString(R.string.drive_not_signed_in)
+            binding.driveSyncStatusText.text = if (pendingCount > 0) {
+                getString(R.string.drive_status_pending, pendingCount)
+            } else {
+                getString(R.string.drive_status_idle)
+            }
+        } else {
+            binding.driveAccountText.text = account.email ?: account.displayName ?: "Signed in"
+            val liveStatus = overrideStatus
+                ?: DriveManager.syncStatus.value
+                ?: dayPrefs.getLastSyncStatus()
+                ?: if (pendingCount > 0) {
+                    getString(R.string.drive_status_pending, pendingCount)
+                } else {
+                    getString(R.string.drive_status_all_synced)
+                }
+            binding.driveSyncStatusText.text = liveStatus
+        }
+
+        binding.driveFolderText.text =
+            dayPrefs.getDriveFolderName() ?: getString(R.string.drive_select_folder)
+    }
+
+    private fun handleDriveStatusTapped() {
+        val account = DriveManager.getSignedInAccountWithDriveScope(this)
+        if (account == null) {
+            launchGoogleSignIn()
+            return
+        }
+
+        val options = arrayOf(
+            getString(R.string.drive_retry_uploads),
+            getString(R.string.drive_select_folder),
+            getString(R.string.drive_switch_account)
+        )
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(account.email ?: getString(R.string.drive_account_dialog_title))
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> triggerRetryPendingUploads()
+                    1 -> openDriveFolderPicker()
+                    2 -> {
+                        DriveManager.getSignInClient(this).signOut().addOnCompleteListener {
+                            refreshDriveUi()
+                            launchGoogleSignIn()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun triggerRetryPendingUploads() {
+        if (DriveManager.getSignedInAccountWithDriveScope(this) == null) {
+            launchGoogleSignIn()
+            return
+        }
+        val queued = DriveUploadWorker.retryAllPending(this)
+        if (queued == 0) {
+            Toast.makeText(this, R.string.cache_already_empty, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, getString(R.string.retries_queued, queued), Toast.LENGTH_SHORT)
+                .show()
+        }
+        refreshDriveUi()
+    }
+
+    private fun openDriveFolderPicker() {
+        val account = DriveManager.getSignedInAccountWithDriveScope(this)
+        if (account == null) {
+            pendingOpenFolderPickerAfterSignIn = true
+            launchGoogleSignIn()
+            return
+        }
+
+        val loadingDialog = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(R.string.drive_folder_dialog_title)
+            .setMessage(R.string.drive_folder_loading)
+            .setCancelable(false)
+            .create()
+        loadingDialog.show()
+
+        lifecycleScope.launch {
+            try {
+                val drive = DriveManager.buildDriveService(this@MainActivity, account)
+                val folders = DriveManager.listFolders(drive)
+                loadingDialog.dismiss()
+                showFolderSelectionDialog(folders)
+            } catch (authEx: UserRecoverableAuthIOException) {
+                loadingDialog.dismiss()
+                recoverAuthLauncher.launch(authEx.intent)
+            } catch (e: Exception) {
+                loadingDialog.dismiss()
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.drive_folder_error, e.localizedMessage ?: "Unknown error"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun showFolderSelectionDialog(folders: List<DriveManager.DriveFolder>) {
+        val currentFolderId = dayPrefs.getDriveFolderId()
+        val builder = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(R.string.drive_folder_dialog_title)
+            .setNeutralButton(R.string.drive_folder_new) { _, _ ->
+                showCreateFolderDialog()
+            }
+            .setNegativeButton(R.string.cancel, null)
+
+        if (folders.isEmpty()) {
+            builder.setMessage(R.string.drive_folder_empty)
+        } else {
+            val names = folders.map { it.name }.toTypedArray()
+            val checkedIndex = folders.indexOfFirst { it.id == currentFolderId }
+            builder.setSingleChoiceItems(names, checkedIndex) { dialog, which ->
+                val chosen = folders[which]
+                dayPrefs.setDriveFolder(chosen.id, chosen.name)
+                refreshDriveUi()
+                Toast.makeText(
+                    this,
+                    getString(R.string.drive_folder_selected, chosen.name),
+                    Toast.LENGTH_SHORT
+                ).show()
+                dialog.dismiss()
+            }
+        }
+        builder.show()
+    }
+
+    private fun showCreateFolderDialog() {
+        val account = DriveManager.getSignedInAccountWithDriveScope(this) ?: run {
+            pendingOpenFolderPickerAfterSignIn = true
+            launchGoogleSignIn()
+            return
+        }
+
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            hint = getString(R.string.drive_folder_create_hint)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.white))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+        }
+
+        val container = FrameLayout(this).apply {
+            val horizontal = (resources.displayMetrics.density * 24).toInt()
+            val top = (resources.displayMetrics.density * 12).toInt()
+            setPadding(horizontal, top, horizontal, 0)
+            addView(
+                input,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(R.string.drive_folder_create_title)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val desiredName = input.text?.toString()?.trim().orEmpty()
+                    .ifEmpty { getString(R.string.drive_folder_create_hint) }
+                lifecycleScope.launch {
+                    try {
+                        val drive = DriveManager.buildDriveService(this@MainActivity, account)
+                        val created = DriveManager.createFolder(drive, desiredName)
+                        dayPrefs.setDriveFolder(created.id, created.name)
+                        refreshDriveUi()
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.drive_folder_created, created.name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (authEx: UserRecoverableAuthIOException) {
+                        recoverAuthLauncher.launch(authEx.intent)
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(
+                                R.string.drive_folder_error,
+                                e.localizedMessage ?: "Unknown error"
+                            ),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .show()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -328,6 +641,18 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
             )
         }
 
+        binding.driveStatusButton.setOnClickListener {
+            if (!cameraManager.isBusy) {
+                handleDriveStatusTapped()
+            }
+        }
+
+        binding.driveFolderButton.setOnClickListener {
+            if (!cameraManager.isBusy) {
+                openDriveFolderPicker()
+            }
+        }
+
         binding.editDayButton.setOnClickListener {
             if (!cameraManager.isBusy) {
                 showEditDayDialog()
@@ -336,7 +661,7 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
 
         binding.clearCacheButton.setOnClickListener {
             if (!cameraManager.isBusy) {
-                handleClearCacheTapped()
+                handleCacheButtonTapped()
             }
         }
 
@@ -471,8 +796,8 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         }
 
         val container = FrameLayout(this).apply {
-            val horizontal = resources.displayMetrics.density.let { (24 * it).toInt() }
-            val top = resources.displayMetrics.density.let { (12 * it).toInt() }
+            val horizontal = (resources.displayMetrics.density * 24).toInt()
+            val top = (resources.displayMetrics.density * 12).toInt()
             setPadding(horizontal, top, horizontal, 0)
             addView(
                 input,
@@ -499,7 +824,7 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
             .show()
     }
 
-    private fun handleClearCacheTapped() {
+    private fun handleCacheButtonTapped() {
         val stats = DayTrackerPrefs.getCacheStats(this)
         if (stats.fileCount == 0 && stats.sizeBytes == 0L) {
             Toast.makeText(this, R.string.cache_already_empty, Toast.LENGTH_SHORT).show()
@@ -507,14 +832,32 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         }
 
         MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
-            .setTitle(R.string.clear_cache_title)
-            .setMessage(getString(R.string.clear_cache_message, stats.sizeMb, stats.fileCount))
+            .setTitle(R.string.cache_dialog_title)
+            .setMessage(getString(R.string.cache_dialog_message, stats.sizeMb, stats.fileCount))
+            .setPositiveButton(R.string.drive_retry_uploads) { _, _ ->
+                triggerRetryPendingUploads()
+            }
+            .setNeutralButton(R.string.clear) { _, _ ->
+                confirmForceClearCache(stats)
+            }
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.clear) { _, _ ->
-                DeleteCachedVideoWorker.cancelAllPending(this)
+            .show()
+    }
+
+    private fun confirmForceClearCache(stats: DayTrackerPrefs.CacheStats) {
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_DayLog_Dialog)
+            .setTitle(R.string.clear_cache_warning_title)
+            .setMessage(
+                getString(R.string.clear_cache_warning_message, stats.fileCount, stats.sizeMb)
+            )
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete_anyway) { _, _ ->
+                DriveUploadWorker.cancelAllPending(this)
                 val freedBytes = DayTrackerPrefs.clearCache(this)
                 val freedMb = freedBytes / (1024.0 * 1024.0)
+                DriveManager.updateStatus(this, getString(R.string.drive_status_idle))
                 refreshDayAndCacheUi()
+                refreshDriveUi()
                 Toast.makeText(
                     this,
                     getString(R.string.cache_cleared, freedMb),
@@ -567,20 +910,26 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         dayPrefs.incrementDay()
         refreshDayAndCacheUi()
 
-        // Schedule delayed background deletion after Drive upload window.
-        DeleteCachedVideoWorker.schedule(this, videoFile)
+        // Automatically enqueue background Google Drive upload with zero extra tap.
+        DriveUploadWorker.enqueueUpload(this, videoFile)
 
-        Toast.makeText(
-            this,
-            getString(R.string.recording_saved_toast, videoFile.name),
-            Toast.LENGTH_SHORT
-        ).show()
-
-        // Immediately trigger Google Drive upload share intent.
-        val launched = DriveShareHelper.shareVideoToDrive(this, videoFile, dayNumber)
-        if (!launched) {
-            Toast.makeText(this, R.string.drive_share_failed, Toast.LENGTH_LONG).show()
+        val signedIn = DriveManager.getSignedInAccountWithDriveScope(this) != null
+        if (signedIn) {
+            DriveManager.updateStatus(this, "Uploading ${videoFile.name}…")
+            Toast.makeText(
+                this,
+                getString(R.string.recording_saved_toast, videoFile.name),
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            DriveManager.updateStatus(this, "Sign in required")
+            Toast.makeText(
+                this,
+                getString(R.string.recording_saved_sign_in_toast, videoFile.name),
+                Toast.LENGTH_LONG
+            ).show()
         }
+        refreshDriveUi()
     }
 
     override fun onRecordingError(message: String) {
@@ -679,6 +1028,10 @@ class MainActivity : AppCompatActivity(), CameraManager.Listener {
         binding.editDayButton.alpha = alpha
         binding.clearCacheButton.isEnabled = enabled
         binding.clearCacheButton.alpha = alpha
+        binding.driveStatusButton.isEnabled = enabled
+        binding.driveStatusButton.alpha = alpha
+        binding.driveFolderButton.isEnabled = enabled
+        binding.driveFolderButton.alpha = alpha
     }
 
     private fun morphRecordButton(isRecording: Boolean) {

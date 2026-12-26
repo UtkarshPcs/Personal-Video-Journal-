@@ -3,19 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-val keystoreFile = System.getenv("KEYSTORE_PATH")
-    ?.takeIf { it.isNotBlank() }
-    ?.let { file(it) }
-    ?: rootProject.file("keystore.jks")
-val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
-val keyAliasEnv = System.getenv("KEY_ALIAS")
-val keyPasswordEnv = System.getenv("KEY_PASSWORD")
-
-val hasReleaseSigning = keystoreFile.exists() &&
-    !keystorePassword.isNullOrBlank() &&
-    !keyAliasEnv.isNullOrBlank() &&
-    !keyPasswordEnv.isNullOrBlank()
-
 android {
     namespace = "com.daylog.app"
     compileSdk = 35
@@ -24,34 +11,37 @@ android {
         applicationId = "com.daylog.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
+
+        // Reference Android OAuth 2.0 Client ID (Play Services matches app by package name + SHA-1)
+        buildConfigField(
+            "String",
+            "GOOGLE_OAUTH_CLIENT_ID",
+            "\"976473529250-am87bvae5b2fhmoc85ep513j3oaa9jv2.apps.googleusercontent.com\""
+        )
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = keystoreFile
-                storePassword = keystorePassword
-                keyAlias = keyAliasEnv
-                keyPassword = keyPasswordEnv
-                enableV1Signing = true
-                enableV2Signing = true
-            }
+        create("release") {
+            storeFile = file("release.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
@@ -71,11 +61,26 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/license.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/notice.txt",
+                "META-INF/ASL2.0",
+                "META-INF/*.kotlin_module",
+                "META-INF/INDEX.LIST",
+                "META-INF/NOTICE.md",
+                "META-INF/LICENSE.md"
+            )
         }
     }
 }
@@ -87,6 +92,7 @@ dependencies {
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.kotlinx.coroutines.android)
 
     // CameraX
     implementation(libs.androidx.camera.core)
@@ -97,4 +103,21 @@ dependencies {
 
     // WorkManager
     implementation(libs.androidx.work.runtime.ktx)
+
+    // Google Sign-In & Google Drive REST API v3
+    implementation(libs.play.services.auth)
+    implementation(libs.google.api.client.android) {
+        exclude(group = "org.apache.httpcomponents")
+    }
+    implementation(libs.google.api.services.drive) {
+        exclude(group = "org.apache.httpcomponents")
+    }
+    implementation(libs.google.http.client.gson) {
+        exclude(group = "org.apache.httpcomponents")
+    }
+}
+
+configurations.configureEach {
+    // Full Guava pulled by google-api-client already includes ListenableFuture.
+    exclude(group = "com.google.guava", module = "listenablefuture")
 }
